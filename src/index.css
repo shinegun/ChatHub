@@ -1,0 +1,79 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Settings UI Custom Styles */
+@layer components {
+  .settings-nav-item {
+    @apply transition-all duration-200 ease-in-out;
+  }
+  
+  .interactive-element {
+    @apply transition-all duration-200 ease-in-out;
+  }
+  
+  .interactive-element:hover {
+    @apply -translate-y-0.5 shadow-md;
+  }
+  
+  .dark .interactive-element:hover,
+  .black .interactive-element:hover {
+    @apply shadow-lg;
+  }
+}
+
+/* Black theme support - similar to dark but with pure black background */
+.black {
+  color-scheme: dark;
+}
+
+/* Range input focus styles */
+input[type="range"]:focus {
+  outline: none;
+}
+
+input[type="range"]:focus::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.4);
+}
+
+input[type="range"]:focus::-moz-range-thumb {
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.4);
+}
+
+/* Markdown content styling */
+.markdown-content {
+  @apply leading-relaxed;
+}
+
+.markdown-content table {
+  @apply border-collapse;
+}
+
+.markdown-content table th:last-child,
+.markdown-content table td:last-child {
+  @apply border-r-0;
+}
+
+.markdown-content ul,
+.markdown-content ol {
+  @apply my-2;
+}
+
+.markdown-content ul li,
+.markdown-content ol li {
+  @apply my-1;
+}
+
+/* Glassmorphism animations */
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.animate-pulse {
+  animation: pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}

@@ -1,0 +1,444 @@
+import { createContext, useContext, useState, useEffect, useCallback } from "react";
+import apiService from "../services/api";
+import memoryService from "../services/memory";
+import folderService from "../services/folders";
+import ragService from "../services/rag";
+import userProfileService from "../services/userProfile";
+
+const ChatContext = createContext();
+
+export const useChat = () => {
+  const context = useContext(ChatContext);
+  if (!context) {
+    throw new Error("useChat must be used within a ChatProvider");
+  }
+  return context;
+};
+
+export const ChatProvider = ({ children }) => {
+  const [conversations, setConversations] = useState([]);
+  const [activeConversationId, setActiveConversationId] = useState(() => {
+    // Restore active conversation from localStorage on mount
+    try {
+      const saved = localStorage.getItem('chatai_active_conversation');
+      return saved || null;
+    } catch (error) {
+      return null;
+    }
+  });
+  const [folders, setFolders] = useState([]);
+  const [currentFolderId, setCurrentFolderId] = useState(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [apiConnected, setApiConnected] = useState(false);
+  const [availableModels, setAvailableModels] = useState([]);
+  const [selectedModel, setSelectedModel] = useState("gpt-4");
+  const [conversationsLoaded, setConversationsLoaded] = useState(false);
+
+  // Save active conversation ID to localStorage whenever it changes
+  useEffect(() => {
+    if (activeConversationId) {
+      localStorage.setItem('chatai_active_conversation', activeConversationId);
+    } else {
+      localStorage.removeItem('chatai_active_conversation');
+    }
+  }, [activeConversationId]);
+
+  // Load initial data and restore active conversation
+  useEffect(() => {
+    // First, ensure conversations are loaded from storage
+    memoryService.conversations = memoryService.loadConversations();
+    
+    // Load conversations list
+    loadConversations();
+    loadFolders();
+    checkApiConnection();
+    loadModels();
+    
+    // Then restore folder view and model based on active conversation
+    // Use requestAnimationFrame to ensure state updates happen after initial render
+    if (activeConversationId) {
+      requestAnimationFrame(() => {
+        // Reload conversations one more time to be sure
+        memoryService.conversations = memoryService.loadConversations();
+        const conversation = memoryService.getConversation(activeConversationId);
+        if (conversation) {
+          // Ensure messages array exists
+          if (!conversation.messages) {
+            conversation.messages = [];
+          }
+          setCurrentFolderId(conversation.folderId);
+          setSelectedModel(conversation.metadata.model || selectedModel);
+          // Force a re-render by updating conversations list
+          loadConversations();
+        } else {
+          // Conversation doesn't exist, clear active conversation
+          console.warn('Active conversation not found:', activeConversationId);
+          setActiveConversationId(null);
+          localStorage.removeItem('chatai_active_conversation');
+        }
+      });
+    }
+  }, []);
+
+  // Load conversations when folder changes
+  useEffect(() => {
+    loadConversations();
+  }, [currentFolderId]);
+
+  /**
+   * Load conversations from memory service
+   */
+  const loadConversations = useCallback(() => {
+    // Ensure conversations are loaded from storage
+    memoryService.conversations = memoryService.loadConversations();
+    const convs = memoryService.getAllConversations(currentFolderId);
+    // Create shallow copies with new message arrays to ensure React detects changes
+    const conversationsWithCopies = convs.map(conv => ({
+      ...conv,
+      messages: conv.messages ? [...conv.messages] : []
+    }));
+    setConversations(conversationsWithCopies.sort((a, b) => 
+      new Date(b.updatedAt) - new Date(a.updatedAt)
+    ));
+    setConversationsLoaded(true);
+  }, [currentFolderId]);
+
+  /**
+   * Load folders from folder service
+   */
+  const loadFolders = useCallback(() => {
+    const folderList = folderService.getFolderHierarchy();
+    setFolders(folderList);
+  }, []);
+
+  /**
+   * Check API connection
+   */
+  const checkApiConnection = useCallback(async () => {
+    const connected = await apiService.checkConnection();
+    setApiConnected(connected);
+  }, []);
+
+  /**
+   * Load available models
+   */
+  const loadModels = useCallback(async () => {
+    const models = await apiService.getModels();
+    setAvailableModels(models);
+    if (models.length > 0 && !models.includes(selectedModel)) {
+      setSelectedModel(models[0]);
+    }
+  }, [selectedModel]);
+
+  /**
+   * Create a new conversation
+   */
+  const createConversation = useCallback(({ title, folderId = null, model = selectedModel }) => {
+    const id = memoryService.createConversation({ title, folderId, model });
+    loadConversations();
+    setActiveConversationId(id);
+    return id;
+  }, [selectedModel, loadConversations]);
+
+  /**
+   * Switch to a conversation
+   */
+  const switchConversation = useCallback((conversationId) => {
+    setActiveConversationId(conversationId);
+    // Save to localStorage immediately
+    if (conversationId) {
+      localStorage.setItem('chatai_active_conversation', conversationId);
+    } else {
+      localStorage.removeItem('chatai_active_conversation');
+    }
+    
+    const conversation = memoryService.getConversation(conversationId);
+    if (conversation) {
+      // Update folder view to match conversation's folder
+      setCurrentFolderId(conversation.folderId);
+      setSelectedModel(conversation.metadata.model || selectedModel);
+    }
+  }, [selectedModel]);
+
+  /**
+   * Send a message
+   */
+  const sendMessage = useCallback(async (text, options = {}) => {
+    let conversationId = activeConversationId;
+    
+    if (!conversationId) {
+      // Create new conversation if none exists
+      conversationId = createConversation({ title: text.slice(0, 50), model: selectedModel });
+      setActiveConversationId(conversationId);
+    }
+
+    const conversation = memoryService.getConversation(conversationId);
+    if (!conversation) return;
+
+    // Add user message
+    memoryService.addMessage(conversationId, {
+      text,
+      sender: 'user',
+    });
+
+    loadConversations();
+
+    setIsLoading(true);
+    setIsStreaming(options.stream || false);
+
+    try {
+      // Get conversation history
+      const history = memoryService.getHistoryForAPI(conversationId);
+
+      // Get RAG context if enabled
+      let ragContext = [];
+      if (options.useRAG !== false && conversation.metadata.hasRAG) {
+        ragContext = await ragService.getContext(text, 3);
+      }
+
+      // Create a placeholder AI message for streaming
+      let streamingMessageId = null;
+      if (options.stream) {
+        streamingMessageId = memoryService.addMessage(conversationId, {
+          text: '',
+          sender: 'ai',
+          metadata: {
+            streaming: true,
+            ragContext: ragContext.length > 0 ? ragContext : undefined,
+          },
+        })?.id;
+        loadConversations();
+      }
+
+      // Get user profile system prompt
+      const systemPrompt = userProfileService.getSystemPrompt();
+
+      // Send to API
+      let aiResponse = '';
+      if (options.stream) {
+        // Streaming response
+        let accumulatedText = '';
+        console.log('[CHAT] Starting streaming request...', {
+          message: text,
+          historyLength: history.length,
+          model: selectedModel,
+          streamingMessageId,
+          userName: userProfileService.getName()
+        });
+        
+        aiResponse = await apiService.streamChatCompletion(
+          {
+            message: text,
+            history,
+            options: {
+              model: selectedModel,
+              ...options,
+            },
+            ragContext: ragContext.map(ctx => ctx.content),
+            systemPrompt: systemPrompt,
+          },
+          (chunk) => {
+            console.log('[CHAT] Received chunk:', chunk, 'Length:', chunk.length, 'Type:', typeof chunk);
+            accumulatedText += chunk;
+            console.log('[CHAT] Accumulated text length:', accumulatedText.length);
+            
+            // Update the streaming message in real-time
+            if (streamingMessageId) {
+              const conversation = memoryService.getConversation(conversationId);
+              if (conversation) {
+                const messageIndex = conversation.messages.findIndex(m => m.id === streamingMessageId);
+                if (messageIndex !== -1) {
+                  console.log('[CHAT] Updating streaming message:', streamingMessageId, 'New text length:', accumulatedText.length);
+                  // Create a new message object instead of mutating
+                  conversation.messages[messageIndex] = {
+                    ...conversation.messages[messageIndex],
+                    text: accumulatedText,
+                    metadata: {
+                      ...conversation.messages[messageIndex].metadata,
+                      streaming: true
+                    }
+                  };
+                  // Update the conversation's updatedAt to trigger a re-sort
+                  conversation.updatedAt = new Date().toISOString();
+                  memoryService.saveConversations();
+                  // Force React to re-render by creating a new conversations array
+                  loadConversations();
+                } else {
+                  console.warn('[CHAT] Streaming message not found:', streamingMessageId);
+                }
+              } else {
+                console.warn('[CHAT] Conversation not found:', conversationId);
+              }
+            }
+            // Also call the onChunk callback for component-level updates
+            if (options.onChunk) {
+              console.log('[CHAT] Calling onChunk callback');
+              options.onChunk(chunk);
+            }
+          }
+        );
+        
+        console.log('[CHAT] Streaming complete. Final response length:', aiResponse.length);
+        
+        // Finalize the streaming message
+        if (streamingMessageId) {
+          const conversation = memoryService.getConversation(conversationId);
+          if (conversation) {
+            const message = conversation.messages.find(m => m.id === streamingMessageId);
+            if (message) {
+              message.text = aiResponse;
+              message.metadata.streaming = false;
+            }
+          }
+        }
+      } else {
+        // Non-streaming response
+        const response = await apiService.chatCompletion({
+          message: text,
+          history,
+          options: {
+            model: selectedModel,
+            ...options,
+          },
+          ragContext: ragContext.map(ctx => ctx.content),
+          systemPrompt: systemPrompt,
+        });
+        aiResponse = response.content || response.message || '';
+        
+        // Add AI response
+        memoryService.addMessage(conversationId, {
+          text: aiResponse,
+          sender: 'ai',
+          metadata: {
+            ragContext: ragContext.length > 0 ? ragContext : undefined,
+          },
+        });
+      }
+
+      loadConversations();
+      return aiResponse;
+    } catch (error) {
+      console.error('Error sending message:', error);
+      // Add error message
+      memoryService.addMessage(conversationId, {
+        text: `Error: ${error.message}. Please check your API connection.`,
+        sender: 'ai',
+        metadata: { error: true },
+      });
+      loadConversations();
+      throw error;
+    } finally {
+      setIsLoading(false);
+      setIsStreaming(false);
+    }
+  }, [activeConversationId, selectedModel, createConversation, loadConversations]);
+
+  /**
+   * Delete a conversation
+   */
+  const deleteConversation = useCallback((conversationId) => {
+    memoryService.deleteConversation(conversationId);
+    if (activeConversationId === conversationId) {
+      setActiveConversationId(null);
+    }
+    loadConversations();
+  }, [activeConversationId, loadConversations]);
+
+  /**
+   * Create a folder
+   */
+  const createFolder = useCallback(({ name, parentId = null }) => {
+    const id = folderService.createFolder({ name, parentId });
+    loadFolders();
+    return id;
+  }, [loadFolders]);
+
+  /**
+   * Delete a folder
+   */
+  const deleteFolder = useCallback((folderId) => {
+    folderService.deleteFolder(folderId);
+    loadFolders();
+    if (currentFolderId === folderId) {
+      setCurrentFolderId(null);
+    }
+  }, [currentFolderId, loadFolders]);
+
+  /**
+   * Move conversation to folder
+   */
+  const moveConversationToFolder = useCallback((conversationId, folderId) => {
+    memoryService.moveConversation(conversationId, folderId);
+    loadConversations();
+  }, [loadConversations]);
+
+  /**
+   * Get active conversation
+   */
+  const getActiveConversation = useCallback(() => {
+    if (!activeConversationId) return null;
+    // Ensure conversations are loaded from storage
+    memoryService.conversations = memoryService.loadConversations();
+    const conversation = memoryService.getConversation(activeConversationId);
+    return conversation;
+  }, [activeConversationId]);
+
+  /**
+   * Update conversation title
+   */
+  const updateConversationTitle = useCallback((conversationId, title) => {
+    memoryService.updateTitle(conversationId, title);
+    loadConversations();
+  }, [loadConversations]);
+
+  /**
+   * Enable/disable RAG for conversation
+   */
+  const toggleRAG = useCallback((conversationId, enabled) => {
+    memoryService.updateConversationMetadata(conversationId, { hasRAG: enabled });
+    loadConversations();
+  }, [loadConversations]);
+
+  const value = {
+    // State
+    conversations,
+    activeConversationId,
+    folders,
+    currentFolderId,
+    isLoading,
+    isStreaming,
+    apiConnected,
+    availableModels,
+    selectedModel,
+    conversationsLoaded, // Expose this to trigger re-renders
+
+    // Actions
+    createConversation,
+    switchConversation,
+    sendMessage,
+    deleteConversation,
+    createFolder,
+    deleteFolder,
+    moveConversationToFolder,
+    getActiveConversation,
+    updateConversationTitle,
+    toggleRAG,
+    setCurrentFolderId,
+    setSelectedModel,
+    checkApiConnection,
+    loadModels,
+
+    // Services (for direct access if needed)
+    memoryService,
+    folderService,
+    ragService,
+  };
+
+  return (
+    <ChatContext.Provider value={value}>
+      {children}
+    </ChatContext.Provider>
+  );
+};
+
