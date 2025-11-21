@@ -281,14 +281,26 @@ export const ChatProvider = ({ children }) => {
         
         console.log('[CHAT] Streaming complete. Final response length:', aiResponse.length);
         
-        // Finalize the streaming message
+        // Finalize the streaming message - remove streaming flag
         if (streamingMessageId) {
           const conversation = memoryService.getConversation(conversationId);
           if (conversation) {
-            const message = conversation.messages.find(m => m.id === streamingMessageId);
-            if (message) {
-              message.text = aiResponse;
-              message.metadata.streaming = false;
+            const messageIndex = conversation.messages.findIndex(m => m.id === streamingMessageId);
+            if (messageIndex !== -1) {
+              // Create a new message object to ensure React detects the change
+              conversation.messages[messageIndex] = {
+                ...conversation.messages[messageIndex],
+                text: aiResponse,
+                metadata: {
+                  ...conversation.messages[messageIndex].metadata,
+                  streaming: false  // Explicitly set to false to remove the cursor
+                }
+              };
+              // Update the conversation's updatedAt
+              conversation.updatedAt = new Date().toISOString();
+              memoryService.saveConversations();
+              // Force React to re-render
+              loadConversations();
             }
           }
         }

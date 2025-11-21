@@ -110,7 +110,7 @@ const SidebarContent = ({ onSettingsClick }) => {
               <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"></path>
             </svg>
           </div>
-          <span className={classes.title}>ChatAI</span>
+          <span className={classes.title}>ChatHub</span>
         </div>
         <button className={`p-2 rounded-xl transition-colors ${
           settings.theme === "light" ? "hover:bg-gray-100" : "hover:bg-white/10"

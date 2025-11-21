@@ -79,7 +79,7 @@ const MessageInput = () => {
           </div>
           <textarea
             className={inputClasses.textarea}
-            placeholder="Message ChatAI..."
+            placeholder="Message ChatHub..."
             rows="1"
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}

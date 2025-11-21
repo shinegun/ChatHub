@@ -1,4 +1,4 @@
-# ChatAI Architecture Plan
+# ChatHub Architecture Plan
 
 ## System Overview
 Personal AI interface with:

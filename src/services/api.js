@@ -3,7 +3,7 @@
  * Handles all communication with the local API server
  */
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://10.5.0.2:1234';
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://192.168.68.59:1234';
 
 class ApiService {
   constructor() {

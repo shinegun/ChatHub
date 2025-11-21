@@ -1,8 +1,11 @@
 import { useSettings } from "../contexts/SettingsContext";
+import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import rehypeRaw from "rehype-raw";
+import { createMarkdownComponents } from "../utils/markdownComponents.jsx";
 
-const Message = ({ message }) => {
+const Message = ({ message, index = 0 }) => {
   const { text, sender } = message;
   const isUser = sender === "user";
   const { settings } = useSettings();
@@ -32,168 +35,127 @@ const Message = ({ message }) => {
     }
   };
   
-  const isStreaming = message.metadata?.streaming;
+  const isStreaming = message.metadata?.streaming === true;
+  const markdownRef = useRef(null);
+  const [isVisible, setIsVisible] = useState(false);
+
+  // No preprocessing needed - rehype-raw will handle <br> tags as HTML
+  const processedText = text;
+
+  // Trigger fade-in animation when message mounts
+  useEffect(() => {
+    // Stagger animation for initial messages, minimal delay for new ones
+    // Only apply stagger to first 5 messages to avoid long delays
+    const delay = index < 5 ? index * 50 : 20;
+    const timer = setTimeout(() => {
+      setIsVisible(true);
+    }, delay);
+    
+    return () => clearTimeout(timer);
+  }, [index]);
+
+  // Append cursor to the last paragraph when streaming
+  useEffect(() => {
+    if (!isStreaming || !markdownRef.current) {
+      // Remove cursor when not streaming
+      const existingCursor = markdownRef.current?.querySelector('.streaming-cursor');
+      if (existingCursor) {
+        existingCursor.remove();
+      }
+      return;
+    }
+
+    const updateCursor = () => {
+      if (!markdownRef.current) return;
+      
+      // Remove any existing cursor first
+      const existingCursor = markdownRef.current.querySelector('.streaming-cursor');
+      if (existingCursor) {
+        existingCursor.remove();
+      }
+      
+      // Find the last paragraph
+      const paragraphs = markdownRef.current.querySelectorAll('p');
+      const lastParagraph = paragraphs[paragraphs.length - 1];
+      
+      if (lastParagraph) {
+        // Create cursor element - make it more visible
+        const cursor = document.createElement('span');
+        cursor.className = 'streaming-cursor';
+        const bgColor = settings.theme === "light" ? '#111827' : '#f3f4f6';
+        cursor.setAttribute('style', `
+          display: inline-block !important;
+          width: 3px !important;
+          height: 1.2em !important;
+          margin-left: 4px !important;
+          vertical-align: baseline !important;
+          background-color: ${bgColor} !important;
+          animation: pulse 1s ease-in-out infinite !important;
+          opacity: 1 !important;
+          border-radius: 1px;
+        `);
+        
+        // Add text content as fallback visibility
+        cursor.textContent = '▊';
+        cursor.style.color = bgColor;
+        cursor.style.fontSize = '1em';
+        cursor.style.lineHeight = '1';
+        
+        // Append to last paragraph
+        lastParagraph.appendChild(cursor);
+      }
+    };
+
+    // Use multiple attempts to ensure DOM is ready
+    const timeout1 = setTimeout(updateCursor, 10);
+    const timeout2 = setTimeout(updateCursor, 100);
+    const rafId = requestAnimationFrame(updateCursor);
+    
+    return () => {
+      clearTimeout(timeout1);
+      clearTimeout(timeout2);
+      cancelAnimationFrame(rafId);
+      // Clean up cursor
+      if (markdownRef.current) {
+        const existingCursor = markdownRef.current.querySelector('.streaming-cursor');
+        if (existingCursor) {
+          existingCursor.remove();
+        }
+      }
+    };
+  }, [isStreaming, text, settings.theme]);
 
   return (
-    <div className={`flex items-start gap-4 ${isUser ? "justify-end" : ""}`}>
+    <div 
+      className={`flex items-start gap-4 ${isUser ? "justify-end" : ""}`}
+      style={{ 
+        transition: 'opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1), transform 0.4s cubic-bezier(0.4, 0, 0.2, 1)',
+        opacity: isVisible ? 1 : 0,
+        transform: isVisible 
+          ? 'translateY(0) translateX(0)' 
+          : (isUser ? 'translateX(20px) translateY(10px)' : 'translateX(-20px) translateY(10px)')
+      }}
+    >
       {!isUser && (
-        <div className={`w-9 h-9 rounded-full flex-shrink-0 flex items-center justify-center ring-1 ring-inset ${
+        <div className={`w-9 h-9 rounded-full flex-shrink-0 flex items-center justify-center ring-1 ring-inset transition-all duration-300 ${
           settings.theme === "light" ? "ring-gray-300" : "ring-white/5"
         } ${getAvatarClasses()}`}>
           <span className="material-symbols-outlined text-lg">psychology</span>
         </div>
       )}
       <div className={`flex-1 flex ${isUser ? "justify-end" : ""}`}>
-        <div className={`p-4 rounded-2xl shadow-float ${getBubbleClasses()} max-w-3xl ${isUser ? "" : "prose prose-sm max-w-none"}`}>
+        <div className={`p-4 rounded-2xl shadow-float message-bubble ${getBubbleClasses()} max-w-3xl ${isUser ? "" : "prose prose-sm max-w-none"}`}>
           {isUser ? (
             <p className="leading-relaxed whitespace-pre-wrap">{text}</p>
           ) : (
-            <div className="markdown-content relative">
+            <div className="markdown-content relative" ref={markdownRef}>
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
-                components={{
-                  // Headings
-                  h1: ({ node, ...props }) => (
-                    <h1 className={`text-2xl font-bold mb-3 mt-4 first:mt-0 ${
-                      settings.theme === "light" ? "text-gray-900" : "text-white"
-                    }`} {...props} />
-                  ),
-                  h2: ({ node, ...props }) => (
-                    <h2 className={`text-xl font-bold mb-2 mt-4 first:mt-0 ${
-                      settings.theme === "light" ? "text-gray-900" : "text-white"
-                    }`} {...props} />
-                  ),
-                  h3: ({ node, ...props }) => (
-                    <h3 className={`text-lg font-semibold mb-2 mt-3 first:mt-0 ${
-                      settings.theme === "light" ? "text-gray-900" : "text-white"
-                    }`} {...props} />
-                  ),
-                  // Paragraphs
-                  p: ({ node, ...props }) => (
-                    <p className={`leading-relaxed mb-3 last:mb-0 ${
-                      settings.theme === "light" ? "text-gray-900" : "text-gray-100"
-                    }`} {...props} />
-                  ),
-                  // Lists
-                  ul: ({ node, ...props }) => (
-                    <ul className={`list-disc list-inside mb-3 space-y-1 ${
-                      settings.theme === "light" ? "text-gray-900" : "text-gray-100"
-                    }`} {...props} />
-                  ),
-                  ol: ({ node, ...props }) => (
-                    <ol className={`list-decimal list-inside mb-3 space-y-1 ${
-                      settings.theme === "light" ? "text-gray-900" : "text-gray-100"
-                    }`} {...props} />
-                  ),
-                  li: ({ node, ...props }) => (
-                    <li className={`ml-4 ${
-                      settings.theme === "light" ? "text-gray-900" : "text-gray-100"
-                    }`} {...props} />
-                  ),
-                  // Bold
-                  strong: ({ node, ...props }) => (
-                    <strong className={`font-bold ${
-                      settings.theme === "light" ? "text-gray-900" : "text-white"
-                    }`} {...props} />
-                  ),
-                  // Italic
-                  em: ({ node, ...props }) => (
-                    <em className={`italic ${
-                      settings.theme === "light" ? "text-gray-900" : "text-gray-100"
-                    }`} {...props} />
-                  ),
-                  // Code blocks
-                  code: ({ node, inline, ...props }) => {
-                    if (inline) {
-                      return (
-                        <code className={`px-1.5 py-0.5 rounded text-sm font-mono ${
-                          settings.theme === "light"
-                            ? "bg-gray-200 text-gray-800"
-                            : "bg-gray-700 text-gray-200"
-                        }`} {...props} />
-                      );
-                    }
-                    return (
-                      <code className={`block p-3 rounded-lg text-sm font-mono overflow-x-auto mb-3 ${
-                        settings.theme === "light"
-                          ? "bg-gray-200 text-gray-800"
-                          : "bg-gray-700 text-gray-200"
-                      }`} {...props} />
-                    );
-                  },
-                  pre: ({ node, ...props }) => (
-                    <pre className="mb-3 overflow-x-auto" {...props} />
-                  ),
-                  // Tables
-                  table: ({ node, ...props }) => (
-                    <div className="overflow-x-auto mb-3">
-                      <table className={`min-w-full border-collapse ${
-                        settings.theme === "light"
-                          ? "border border-gray-300"
-                          : "border border-gray-600"
-                      }`} {...props} />
-                    </div>
-                  ),
-                  thead: ({ node, ...props }) => (
-                    <thead className={
-                      settings.theme === "light"
-                        ? "bg-gray-100"
-                        : "bg-gray-800"
-                    } {...props} />
-                  ),
-                  tbody: ({ node, ...props }) => (
-                    <tbody {...props} />
-                  ),
-                  tr: ({ node, ...props }) => (
-                    <tr className={
-                      settings.theme === "light"
-                        ? "border-b border-gray-300"
-                        : "border-b border-gray-600"
-                    } {...props} />
-                  ),
-                  th: ({ node, ...props }) => (
-                    <th className={`px-4 py-2 text-left font-semibold ${
-                      settings.theme === "light"
-                        ? "text-gray-900 border-r border-gray-300"
-                        : "text-white border-r border-gray-600"
-                    }`} {...props} />
-                  ),
-                  td: ({ node, ...props }) => (
-                    <td className={`px-4 py-2 ${
-                      settings.theme === "light"
-                        ? "text-gray-900 border-r border-gray-300"
-                        : "text-gray-100 border-r border-gray-600"
-                    }`} {...props} />
-                  ),
-                  // Blockquotes
-                  blockquote: ({ node, ...props }) => (
-                    <blockquote className={`border-l-4 pl-4 my-3 italic ${
-                      settings.theme === "light"
-                        ? "border-gray-400 text-gray-700"
-                        : "border-gray-500 text-gray-300"
-                    }`} {...props} />
-                  ),
-                  // Links
-                  a: ({ node, ...props }) => (
-                    <a className={`text-primary underline hover:opacity-80`} {...props} />
-                  ),
-                  // Horizontal rule
-                  hr: ({ node, ...props }) => (
-                    <hr className={`my-4 ${
-                      settings.theme === "light"
-                        ? "border-gray-300"
-                        : "border-gray-600"
-                    }`} {...props} />
-                  ),
-                }}
+                rehypePlugins={[rehypeRaw]}
+                components={createMarkdownComponents(settings.theme, isStreaming, markdownRef)}
               >
-                {text}
+                {processedText}
               </ReactMarkdown>
-              {isStreaming && (
-                <span className={`inline-block w-0.5 h-4 ml-1 align-middle animate-pulse ${
-                  settings.theme === "light" ? "bg-gray-900" : "bg-gray-100"
-                }`} />
-              )}
             </div>
           )}
         </div>
@@ -201,7 +163,7 @@ const Message = ({ message }) => {
       {isUser && (
         <img
           alt="User avatar"
-          className="w-9 h-9 rounded-full flex-shrink-0"
+          className="w-9 h-9 rounded-full flex-shrink-0 transition-all duration-300 hover:scale-105"
           src="https://lh3.googleusercontent.com/aida-public/AB6AXuDR8kn5PN4wD58QghyJ-R3Va0ukE6rSg9h7A5B6KiNssddbGG9PAOCBYtksMYGREbmZmnYxcHHzzqg45vR8HIAkB0ccxwkQ6OnH4omMk6atf43DXlX6hZTRax-KaTiSYoJYBLc_ajtoF2v7daeA8iaMC_SVQ6MTtmY4MFH0XCtRaav_jj2tYYKcyrppOoKXyvQOPm27yb81-8EWKmihgEVLmO4DYalsqudQ4uzyZtl0gjM3Fg6qH-f13FE20usJxHHwMejKy-bl2-KL"
         />
       )}
