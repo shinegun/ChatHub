@@ -123,10 +123,10 @@ const Chat = ({ messages }) => {
   return (
     <div 
       ref={chatContainerRef}
-      className="flex-1 overflow-y-auto p-6 lg:p-10"
+      className="flex-1 overflow-y-auto px-6 lg:px-10 py-4 lg:py-6"
       onScroll={handleScroll}
     >
-      <div className="max-w-4xl mx-auto space-y-10">
+      <div className="max-w-4xl mx-auto space-y-6">
         {messages.length === 0 ? (
           <div className="flex items-center justify-center h-full">
             <div className="text-center">

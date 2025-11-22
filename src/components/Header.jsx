@@ -4,7 +4,7 @@ import { useChat } from "../contexts/ChatContext";
 
 const Header = () => {
   const { settings } = useSettings();
-  const { selectedModel, availableModels, setSelectedModel, apiConnected } = useChat();
+  const { selectedModel, availableModels, switchModel, apiConnected } = useChat();
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   const dropdownRef = useRef(null);
 
@@ -52,8 +52,8 @@ const Header = () => {
 
   const classes = getHeaderClasses();
 
-  const handleModelSelect = (model) => {
-    setSelectedModel(model);
+  const handleModelSelect = async (model) => {
+    await switchModel(model);
     setShowModelDropdown(false);
   };
 

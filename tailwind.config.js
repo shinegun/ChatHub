@@ -8,7 +8,7 @@ export default {
   theme: {
     extend: {
         colors: {
-            primary: "#3B82F6", // Blue-600 (from settings UI)
+            primary: "#60A5FA", // Blue-400 (softer blue that matches grey-800 better)
             "primary-alt": "#0A84FF", // macOS blue (existing)
             "background-light": "#F3F4F6", // Gray-100 (from settings UI)
             "background-dark": "#111827", // Gray-900 (from settings UI)
