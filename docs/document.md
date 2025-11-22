@@ -104,6 +104,95 @@ This document records all development steps, features added, and bug fixes for t
 - `src/components/Message.jsx` (added animation state and styles)
 - `src/components/Chat.jsx` (added index prop for stagger effect)
 
+### 4. Text Document Support for Non-Vision Models
+**Date**: Development Session
+**Description**: Added support for text-based document uploads (`.txt`, `.pdf`, `.doc`, `.docx`) for models that don't support images.
+
+**Features**:
+- Non-vision models (like `gpt-oss`) can now accept text documents
+- Text extraction from `.txt` files
+- Helpful error messages for unsupported formats (PDF, Word docs need additional libraries)
+- File input automatically filters to show only supported file types based on model
+- Extracted text is appended to the message automatically
+
+**Implementation**:
+- Added `extractTextFromDocument()` function in `MessageInput.jsx`
+- File input `accept` attribute changes based on model capabilities
+- Document text is extracted and combined with message text before sending
+
+**Files Modified**:
+- `src/components/MessageInput.jsx`
+
+### 5. Error Popup Notifications
+**Date**: Development Session
+**Description**: Replaced browser alerts with styled toast notifications for better UX.
+
+**Features**:
+- Beautiful toast notifications that appear at the top center of screen
+- Theme-aware styling (red error colors)
+- Auto-dismisses after 5 seconds
+- Manual close button (X icon)
+- Smooth slide-down animation
+- High z-index (9999) to appear above all content
+
+**Use Cases**:
+- Shows error when trying to attach images to non-vision models
+- Validates file types on selection
+- Prevents image paste for non-vision models
+
+**Implementation**:
+- Added `errorMessage` state in `MessageInput.jsx`
+- Created toast notification component with animations
+- Added `slideDown` CSS animation
+- Integrated with file validation logic
+
+**Files Modified**:
+- `src/components/MessageInput.jsx`
+- `src/index.css` (added slideDown animation)
+
+### 6. Image Thumbnails in Input Box
+**Date**: Development Session
+**Description**: Added image thumbnail previews in the file attachment area.
+
+**Features**:
+- Small thumbnails (48x48px) appear when images are attached
+- Works for both file selection and clipboard paste
+- Close button on each thumbnail to remove files
+- Non-image files still show icon and filename
+- Preview URLs are generated using FileReader API
+
+**Implementation**:
+- Added `imagePreviews` state to store preview URLs
+- Generate previews when files are selected or pasted
+- Clean up preview URLs when files are removed
+- Display thumbnails in attached files preview section
+
+**Files Modified**:
+- `src/components/MessageInput.jsx`
+
+### 7. Image Thumbnails in Chat Messages
+**Date**: Development Session
+**Description**: Display image thumbnails in chat messages, positioned outside and above message bubbles.
+
+**Features**:
+- Images appear outside the message bubble (not inside)
+- Larger thumbnails (300x300px max) with rounded corners and shadow
+- If only images (no text): Only images shown, no message bubble
+- If images + text: Images on top, blue message bubble below with text
+- Images are stored as data URLs in message metadata
+- Thumbnails persist across page refreshes
+
+**Implementation**:
+- Store image preview URLs in message metadata
+- Pass `imagePreviews` through `sendMessage` options
+- Display images conditionally based on text presence
+- Layout uses `flex-col` to stack images above message bubble
+
+**Files Modified**:
+- `src/components/Message.jsx`
+- `src/contexts/ChatContext.jsx`
+- `src/components/MessageInput.jsx`
+
 ---
 
 ## Bug Fixes
@@ -231,6 +320,44 @@ This document records all development steps, features added, and bug fixes for t
 - `src/utils/markdownComponents.js` → `src/utils/markdownComponents.jsx`
 - `src/components/Message.jsx` (updated import)
 
+### 8. Model Unloading Errors
+**Date**: Development Session
+**Problem**: API was throwing errors when trying to unload models during model switching.
+
+**Root Cause**: 
+- API doesn't support model unloading endpoints
+- Error: "Unexpected endpoint or method. (POST /v1/models/unload)"
+- Model switching was being blocked by unload attempts
+
+**Solution**:
+- Made model unloading optional and fail gracefully
+- Check response body for error messages before considering endpoint successful
+- Changed from `await` to fire-and-forget pattern (doesn't block model switching)
+- Added silent error handling with informational logs only
+- Model switching continues even if unloading fails
+
+**Files Modified**:
+- `src/services/api.js` (updated `unloadModel()` method)
+- `src/contexts/ChatContext.jsx` (updated `switchModel()` and `loadModels()`)
+
+### 9. Image-Only Message Handling
+**Date**: Development Session
+**Problem**: Sending messages with only images (no text) caused API errors: "Message is required and must be a string".
+
+**Root Cause**: 
+- API validation required message text even when images were attached
+- Empty string was being rejected
+
+**Solution**:
+- Updated API validation to allow empty messages when attachments are present
+- Automatically adds default prompt "Please analyze this image." when only images are sent
+- Message text is optional when images are attached
+- Validation now checks: message must be string, but can be empty if attachments exist
+
+**Files Modified**:
+- `src/services/api.js` (updated `chatCompletion()` and `streamChatCompletion()`)
+- `src/components/MessageInput.jsx` (allows empty message when images attached)
+
 ---
 
 ## Code Improvements
@@ -263,6 +390,39 @@ This document records all development steps, features added, and bug fixes for t
 
 **Files Modified**:
 - `src/components/Message.jsx`
+
+### 2. Removed OCR Functionality
+**Date**: Development Session
+**Description**: Removed OCR (Optical Character Recognition) feature and replaced with text document support.
+
+**Changes**:
+- Removed `ocrService` import and usage
+- Removed `extractTextFromImage()` function
+- Removed all OCR-related code and state
+- Simplified file handling to focus on text documents for non-vision models
+- OCR service file (`src/services/ocr.js`) remains in codebase but unused
+
+**Reason**: 
+- OCR implementation had issues with Web Workers and data cloning
+- Decided to focus on text document support instead
+- Can be re-implemented later if needed
+
+**Files Modified**:
+- `src/components/MessageInput.jsx` (removed OCR code)
+
+### 3. Improved File Handling and Validation
+**Date**: Development Session
+**Description**: Enhanced file handling with better validation and user feedback.
+
+**Improvements**:
+- File input `accept` attribute changes based on model capabilities
+- Immediate validation when files are selected (not just on submit)
+- Images are filtered out for non-vision models at selection time
+- Better error messages for unsupported file types
+- Clipboard paste validation for images
+
+**Files Modified**:
+- `src/components/MessageInput.jsx`
 
 ---
 
@@ -320,8 +480,13 @@ This document records all development steps, features added, and bug fixes for t
 6. ✅ Code simplified and refactored
 7. ✅ Network configuration issues resolved
 8. ✅ HTML rendering support added
+9. ✅ Text document support for non-vision models
+10. ✅ Error popup notifications system
+11. ✅ Image thumbnails in input box and chat messages
+12. ✅ Model unloading errors fixed
+13. ✅ Image-only message handling fixed
 
 ---
 
-*Last Updated: Development Session*
+*Last Updated: Development Session - Image Thumbnails & Document Support*
 
