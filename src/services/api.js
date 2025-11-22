@@ -3,7 +3,7 @@
  * Handles all communication with the local API server
  */
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://192.168.68.59:1234';
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://192.168.68.80:1234';
 
 class ApiService {
   constructor() {
@@ -20,7 +20,7 @@ class ApiService {
        * @param {string} params.systemPrompt - System prompt for AI personality/context
        * @returns {Promise<Object>} - API response
        */
-      async chatCompletion({ message, history = [], options = {}, ragContext = [], systemPrompt = null }) {
+      async chatCompletion({ message, history = [], options = {}, ragContext = [], systemPrompt = null, attachments = [] }) {
         try {
           // Build messages array in OpenAI format
           const messages = [];
@@ -64,18 +64,58 @@ class ApiService {
                 role: 'system',
                 content: ragContent,
               });
-            }
           }
-      
-      // Add user message (required)
-      if (!message || typeof message !== 'string') {
-        throw new Error('Message is required and must be a string');
       }
       
-      messages.push({
-        role: 'user',
-        content: message,
-      });
+      // Add user message (required, but can be empty if attachments are present)
+      if (typeof message !== 'string') {
+        throw new Error('Message must be a string');
+      }
+      
+      // If no message and no attachments, that's an error
+      if (!message.trim() && (!attachments || attachments.length === 0)) {
+        throw new Error('Message is required when no attachments are provided');
+      }
+      
+      // Build multimodal content if images are attached
+      if (attachments && attachments.length > 0) {
+        const content = [];
+        
+        // Add text if present (or use a default prompt for image-only messages)
+        if (message.trim()) {
+          content.push({
+            type: 'text',
+            text: message,
+          });
+        } else {
+          // Default prompt when only images are attached
+          content.push({
+            type: 'text',
+            text: 'Please analyze this image.',
+          });
+        }
+        
+        // Add images
+        attachments.forEach(attachment => {
+          content.push({
+            type: 'image_url',
+            image_url: {
+              url: `data:${attachment.mimeType};base64,${attachment.data}`,
+            },
+          });
+        });
+        
+        messages.push({
+          role: 'user',
+          content: content,
+        });
+      } else {
+        // Regular text message
+        messages.push({
+          role: 'user',
+          content: message,
+        });
+      }
 
       // Ensure messages array is not empty
       if (messages.length === 0) {
@@ -133,7 +173,7 @@ class ApiService {
        * @param {Function} onChunk - Callback for each chunk
        * @returns {Promise<string>} - Complete response
        */
-      async streamChatCompletion({ message, history = [], options = {}, ragContext = [], systemPrompt = null }, onChunk) {
+      async streamChatCompletion({ message, history = [], options = {}, ragContext = [], systemPrompt = null, attachments = [] }, onChunk) {
         try {
           // Build messages array in OpenAI format
           const messages = [];
@@ -177,18 +217,58 @@ class ApiService {
                 role: 'system',
                 content: ragContent,
               });
-            }
           }
-      
-      // Add user message (required)
-      if (!message || typeof message !== 'string') {
-        throw new Error('Message is required and must be a string');
       }
       
-      messages.push({
-        role: 'user',
-        content: message,
-      });
+      // Add user message (required, but can be empty if attachments are present)
+      if (typeof message !== 'string') {
+        throw new Error('Message must be a string');
+      }
+      
+      // If no message and no attachments, that's an error
+      if (!message.trim() && (!attachments || attachments.length === 0)) {
+        throw new Error('Message is required when no attachments are provided');
+      }
+      
+      // Build multimodal content if images are attached
+      if (attachments && attachments.length > 0) {
+        const content = [];
+        
+        // Add text if present (or use a default prompt for image-only messages)
+        if (message.trim()) {
+          content.push({
+            type: 'text',
+            text: message,
+          });
+        } else {
+          // Default prompt when only images are attached
+          content.push({
+            type: 'text',
+            text: 'Please analyze this image.',
+          });
+        }
+        
+        // Add images
+        attachments.forEach(attachment => {
+          content.push({
+            type: 'image_url',
+            image_url: {
+              url: `data:${attachment.mimeType};base64,${attachment.data}`,
+            },
+          });
+        });
+        
+        messages.push({
+          role: 'user',
+          content: content,
+        });
+      } else {
+        // Regular text message
+        messages.push({
+          role: 'user',
+          content: message,
+        });
+      }
 
       // Ensure messages array is not empty
       if (messages.length === 0) {
@@ -430,6 +510,69 @@ class ApiService {
     } catch (error) {
       console.error('Get Models Error:', error);
       return [];
+    }
+  }
+
+  /**
+   * Unload/eject a model from memory to save RAM
+   * @param {string} modelName - Name of the model to unload
+   * @returns {Promise<boolean>} - Success status
+   */
+  async unloadModel(modelName) {
+    if (!modelName) {
+      return false;
+    }
+
+    try {
+      // Try common unload endpoints
+      const endpoints = [
+        { url: `${this.baseURL}/v1/models/unload`, method: 'POST', body: { model: modelName } },
+        { url: `${this.baseURL}/api/unload`, method: 'POST', body: { model: modelName } },
+        { url: `${this.baseURL}/v1/models/${encodeURIComponent(modelName)}`, method: 'DELETE' },
+        { url: `${this.baseURL}/api/v1/models/unload`, method: 'POST', body: { model: modelName } },
+      ];
+
+      for (const endpoint of endpoints) {
+        try {
+          const options = {
+            method: endpoint.method,
+            headers: {
+              'Content-Type': 'application/json',
+            },
+          };
+
+          if (endpoint.body) {
+            options.body = JSON.stringify(endpoint.body);
+          }
+
+          const response = await fetch(endpoint.url, options);
+          
+          // Check if the response indicates the endpoint exists and worked
+          // Some APIs return 200 even for unsupported endpoints, so check response body or status
+          if (response.ok) {
+            const responseText = await response.text();
+            // If the response contains error messages about unsupported endpoints, skip
+            if (responseText.includes('Unexpected endpoint') || 
+                responseText.includes('not found') || 
+                responseText.includes('not supported')) {
+              continue; // Try next endpoint
+            }
+            console.log(`[API] Successfully unloaded model: ${modelName} via ${endpoint.url}`);
+            return true;
+          }
+        } catch (error) {
+          // Try next endpoint silently
+          continue;
+        }
+      }
+
+      // If no endpoint worked, silently fail (this is optional functionality)
+      console.log(`[API] Model unloading not supported by API - continuing without unloading ${modelName}`);
+      return false;
+    } catch (error) {
+      // Silently fail - model unloading is optional
+      console.log(`[API] Model unloading failed (optional feature): ${error.message}`);
+      return false;
     }
   }
 }
