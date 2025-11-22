@@ -10,20 +10,20 @@ const Message = ({ message, index = 0 }) => {
   const isUser = sender === "user";
   const { settings } = useSettings();
 
-  // Determine bubble and text colors based on theme with glassmorphism
+  // Determine bubble and text colors - Apple-style clean design
   const getBubbleClasses = () => {
     if (settings.theme === "light") {
       return isUser
-        ? "bg-primary/90 backdrop-blur-md text-white rounded-tr-md border border-white/20 shadow-lg"
-        : "bg-white/80 backdrop-blur-md text-gray-900 rounded-tl-md border border-gray-200/50 shadow-lg";
+        ? "bg-primary text-white shadow-sm"
+        : "bg-white text-gray-900 border border-gray-200/60 shadow-sm";
     } else if (settings.theme === "black") {
       return isUser
-        ? "bg-primary/80 backdrop-blur-md text-white rounded-tr-md border border-primary/30 shadow-lg"
-        : "bg-gray-900/70 backdrop-blur-md text-gray-100 rounded-tl-md border border-gray-700/50 shadow-lg";
+        ? "bg-primary text-white shadow-sm"
+        : "bg-gray-900 text-gray-100 border border-gray-700/40 shadow-sm";
     } else {
       return isUser
-        ? "bg-primary/80 backdrop-blur-md text-white rounded-tr-md border border-primary/30 shadow-lg"
-        : "bg-gray-800/60 backdrop-blur-md text-gray-100 rounded-tl-md border border-gray-700/40 shadow-lg";
+        ? "bg-primary text-white shadow-sm"
+        : "bg-gray-800 text-gray-100 border border-gray-700/30 shadow-sm";
     }
   };
 
@@ -125,9 +125,13 @@ const Message = ({ message, index = 0 }) => {
     };
   }, [isStreaming, text, settings.theme]);
 
+  // Check if user message has images
+  const hasImages = isUser && message.metadata?.imagePreviews && message.metadata.imagePreviews.length > 0;
+  const hasText = text && text.trim().length > 0;
+
   return (
     <div 
-      className={`flex items-start gap-4 ${isUser ? "justify-end" : ""}`}
+      className={`flex flex-col items-end ${isUser ? "justify-end" : "items-start"}`}
       style={{ 
         transition: 'opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1), transform 0.4s cubic-bezier(0.4, 0, 0.2, 1)',
         opacity: isVisible ? 1 : 0,
@@ -136,36 +140,39 @@ const Message = ({ message, index = 0 }) => {
           : (isUser ? 'translateX(20px) translateY(10px)' : 'translateX(-20px) translateY(10px)')
       }}
     >
-      {!isUser && (
-        <div className={`w-9 h-9 rounded-full flex-shrink-0 flex items-center justify-center ring-1 ring-inset transition-all duration-300 ${
-          settings.theme === "light" ? "ring-gray-300" : "ring-white/5"
-        } ${getAvatarClasses()}`}>
-          <span className="material-symbols-outlined text-lg">psychology</span>
+      {/* Show images outside and above the message bubble */}
+      {hasImages && (
+        <div className="flex flex-wrap gap-2 mb-2 max-w-3xl">
+          {message.metadata.imagePreviews.map((imageUrl, idx) => (
+            <img
+              key={idx}
+              src={imageUrl}
+              alt={`Attachment ${idx + 1}`}
+              className="max-w-[300px] max-h-[300px] object-cover rounded-xl shadow-md"
+            />
+          ))}
         </div>
       )}
-      <div className={`flex-1 flex ${isUser ? "justify-end" : ""}`}>
-        <div className={`p-4 rounded-2xl shadow-float message-bubble ${getBubbleClasses()} max-w-3xl ${isUser ? "" : "prose prose-sm max-w-none"}`}>
-          {isUser ? (
-            <p className="leading-relaxed whitespace-pre-wrap">{text}</p>
-          ) : (
-            <div className="markdown-content relative" ref={markdownRef}>
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                rehypePlugins={[rehypeRaw]}
-                components={createMarkdownComponents(settings.theme, isStreaming, markdownRef)}
-              >
-                {processedText}
-              </ReactMarkdown>
-            </div>
-          )}
+      
+      {/* Only show message bubble if there's text */}
+      {hasText && (
+        <div className={`flex ${isUser ? "justify-end" : ""}`}>
+          <div className={`px-4 py-2 rounded-3xl message-bubble ${getBubbleClasses()} max-w-3xl ${isUser ? "" : "prose prose-sm max-w-none"}`}>
+            {isUser ? (
+              <p className="leading-relaxed whitespace-pre-wrap text-base">{text}</p>
+            ) : (
+              <div className="markdown-content relative" ref={markdownRef}>
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  rehypePlugins={[rehypeRaw]}
+                  components={createMarkdownComponents(settings.theme, isStreaming, markdownRef)}
+                >
+                  {processedText}
+                </ReactMarkdown>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-      {isUser && (
-        <img
-          alt="User avatar"
-          className="w-9 h-9 rounded-full flex-shrink-0 transition-all duration-300 hover:scale-105"
-          src="https://lh3.googleusercontent.com/aida-public/AB6AXuDR8kn5PN4wD58QghyJ-R3Va0ukE6rSg9h7A5B6KiNssddbGG9PAOCBYtksMYGREbmZmnYxcHHzzqg45vR8HIAkB0ccxwkQ6OnH4omMk6atf43DXlX6hZTRax-KaTiSYoJYBLc_ajtoF2v7daeA8iaMC_SVQ6MTtmY4MFH0XCtRaav_jj2tYYKcyrppOoKXyvQOPm27yb81-8EWKmihgEVLmO4DYalsqudQ4uzyZtl0gjM3Fg6qH-f13FE20usJxHHwMejKy-bl2-KL"
-        />
       )}
     </div>
   );

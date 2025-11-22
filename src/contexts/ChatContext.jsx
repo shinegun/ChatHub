@@ -1,3 +1,4 @@
+// This file exports both a hook and a component, which is intentional for context files
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
 import apiService from "../services/api";
 import memoryService from "../services/memory";
@@ -33,6 +34,7 @@ export const ChatProvider = ({ children }) => {
   const [apiConnected, setApiConnected] = useState(false);
   const [availableModels, setAvailableModels] = useState([]);
   const [selectedModel, setSelectedModel] = useState("gpt-4");
+  const [previousModel, setPreviousModel] = useState(null);
   const [conversationsLoaded, setConversationsLoaded] = useState(false);
 
   // Save active conversation ID to localStorage whenever it changes
@@ -68,7 +70,15 @@ export const ChatProvider = ({ children }) => {
             conversation.messages = [];
           }
           setCurrentFolderId(conversation.folderId);
-          setSelectedModel(conversation.metadata.model || selectedModel);
+          const conversationModel = conversation.metadata.model || selectedModel;
+          if (conversationModel !== selectedModel) {
+            // Unload previous model when switching conversations with different models
+            if (previousModel && previousModel !== conversationModel) {
+              apiService.unloadModel(previousModel).catch(console.error);
+            }
+            setPreviousModel(selectedModel);
+            setSelectedModel(conversationModel);
+          }
           // Force a re-render by updating conversations list
           loadConversations();
         } else {
@@ -127,9 +137,48 @@ export const ChatProvider = ({ children }) => {
     const models = await apiService.getModels();
     setAvailableModels(models);
     if (models.length > 0 && !models.includes(selectedModel)) {
+      // Unload previous model if switching (optional - fails gracefully if not supported)
+      if (previousModel && previousModel !== models[0]) {
+        apiService.unloadModel(previousModel).catch(() => {
+          // Silently fail - model unloading is optional
+        });
+      }
+      setPreviousModel(selectedModel);
       setSelectedModel(models[0]);
     }
-  }, [selectedModel]);
+  }, [selectedModel, previousModel]);
+
+  /**
+   * Switch model and unload previous one to save RAM
+   */
+  const switchModel = useCallback(async (newModel) => {
+    if (newModel === selectedModel) {
+      return; // No change needed
+    }
+
+    // Unload previous model if it exists and is different
+    // This is optional - if the API doesn't support it, it will fail gracefully
+    if (previousModel && previousModel !== newModel) {
+      console.log(`[CHAT] Attempting to unload previous model: ${previousModel}`);
+      // Don't await - let it run in background, don't block model switching
+      apiService.unloadModel(previousModel).catch(() => {
+        // Silently fail - model unloading is optional
+      });
+    }
+
+    // Update model state
+    setPreviousModel(selectedModel);
+    setSelectedModel(newModel);
+
+    // Update active conversation's model if it exists
+    if (activeConversationId) {
+      const conversation = memoryService.getConversation(activeConversationId);
+      if (conversation) {
+        memoryService.updateConversationMetadata(activeConversationId, { model: newModel });
+        loadConversations();
+      }
+    }
+  }, [selectedModel, previousModel, activeConversationId, loadConversations]);
 
   /**
    * Create a new conversation
@@ -157,9 +206,17 @@ export const ChatProvider = ({ children }) => {
     if (conversation) {
       // Update folder view to match conversation's folder
       setCurrentFolderId(conversation.folderId);
-      setSelectedModel(conversation.metadata.model || selectedModel);
+      const conversationModel = conversation.metadata.model || selectedModel;
+      if (conversationModel !== selectedModel) {
+        // Unload previous model when switching conversations with different models
+        if (previousModel && previousModel !== conversationModel) {
+          apiService.unloadModel(previousModel).catch(console.error);
+        }
+        setPreviousModel(selectedModel);
+        setSelectedModel(conversationModel);
+      }
     }
-  }, [selectedModel]);
+  }, [selectedModel, previousModel]);
 
   /**
    * Send a message
@@ -176,10 +233,13 @@ export const ChatProvider = ({ children }) => {
     const conversation = memoryService.getConversation(conversationId);
     if (!conversation) return;
 
-    // Add user message
+    // Add user message with image previews if available
     memoryService.addMessage(conversationId, {
       text,
       sender: 'user',
+      metadata: {
+        imagePreviews: options.imagePreviews || undefined, // Store image preview URLs
+      },
     });
 
     loadConversations();
@@ -237,6 +297,7 @@ export const ChatProvider = ({ children }) => {
             },
             ragContext: ragContext.map(ctx => ctx.content),
             systemPrompt: systemPrompt,
+            attachments: options.attachments,
           },
           (chunk) => {
             console.log('[CHAT] Received chunk:', chunk, 'Length:', chunk.length, 'Type:', typeof chunk);
@@ -438,6 +499,7 @@ export const ChatProvider = ({ children }) => {
     toggleRAG,
     setCurrentFolderId,
     setSelectedModel,
+    switchModel,
     checkApiConnection,
     loadModels,
 
